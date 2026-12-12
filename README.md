@@ -16,7 +16,7 @@
 - 待機畫面顯示目前連的 **Wi-Fi 名稱** 和 **日期時間**（NTP 對時，UTC+8）
 - 側鍵點一下關螢幕，按住開選單
 - 可以存多組 Wi-Fi，出門用手機熱點、在家自動連回家裡的網路
-- **電子魚缸餵食**：靠近配對好的 Holo Aquarium，扶正再像倒飼料一樣傾倒，魚缸就餵 12 顆（見下方）
+- **電子魚缸餵食**：按一下正面鍵連上魚缸，晃兩下就餵 12 顆（見下方）
 
 ## 建置與燒錄
 
@@ -46,61 +46,49 @@ ESP32-S3 只支援 2.4GHz。用 iPhone 熱點的話，要打開「最大化相�
 | 按鍵 | 動作 |
 |---|---|
 | 正面鍵按住 | 說話，放開送出 |
+| 正面鍵短按 | 連線魚缸（開啟魚缸功能時） |
 | 側鍵點一下 | 關螢幕（按任一鍵喚醒） |
 | 側鍵按住 | 開選單；選單裡的 **Speaker** 可以切靜音 |
 
 ## 電子魚缸餵食
 
-這個 StickS3 當「飼料盒」，搭配魚缸。不用按任何鍵，全靠藍牙距離和動作感測。
+這個 StickS3 當「飼料盒」，搭配魚缸。按一下連線，晃兩下就餵食。
 
-### 第一次設定（各做一次）
+### 第一次配對（只要一次）
 
-USB 接上 StickS3，用 `chat.Board(...).write_line(...)` 送指令（跟加 Wi-Fi 一樣）：
-
-1. **配對**：送 `aqua.pair`，60 秒內把 StickS3 貼近魚缸，畫面出現「魚缸配對完成」就好。
-   配對會記住，重開機、一般重燒都不用再配。
-2. **校正**：把 StickS3 拿成「準備倒飼料前」的扶正姿勢，送 `aqua.cal`。
+USB 接上 StickS3，送 `aqua.pair`（跟加 Wi-Fi 一樣用 `chat.Board(...).write_line(...)`），
+60 秒內把 StickS3 靠近魚缸，畫面出現「魚缸配對完成」就好。重開機、一般重燒都不用再配。
 
 ### 餵食
 
-1. 走近魚缸，畫面出現「已靠近魚缸 請扶正」
-2. 扶正停約 0.3 秒
-3. 往出料口方向傾倒超過 60°，停約 0.25 秒 → 魚缸回覆後顯示「餵食成功 12顆」
-4. 要再餵：先扶正，5 秒冷卻後再倒；一直倒著不放只算一次
+1. 短按一下正面鍵 →「連線魚缸中...」→「魚缸已連線 晃兩下餵食」
+2. 快速晃兩下 →「餵食成功 12顆」
+3. 要再餵就再晃；5 秒內只算一次
+4. 60 秒沒餵就自動斷線，平常不連線
 
-Muse 對話中、手機設定模式中會自動暫停，提示字只在待機時出現，不會蓋住對話。
+螢幕暗著時，第一下只是叫醒螢幕，再按一下才連線。按住正面鍵說話不受影響。
 
 ### 指令
 
 | 指令 | 作用 |
 |---|---|
-| `aqua` / `aqua.status` | 顯示狀態，並讀一次魚缸狀態 |
+| `aqua` / `aqua.status` | 顯示狀態 |
+| `aqua.connect` | 跟短按正面鍵一樣，連線 60 秒 |
 | `aqua.on` / `aqua.off` | 開／關技能（會記住） |
 | `aqua.pair` | 開 60 秒配對窗 |
-| `aqua.forget` | 忘記這個魚缸（只刪它的配對，其他藍牙配對不動） |
-| `aqua.cal` | 以目前姿勢當扶正 |
-| `aqua.imu` | 讀加速度計 |
-| `aqua.debug=1` / `aqua.debug=0` | 靠近時印出傾角等除錯資訊 |
+| `aqua.forget` | 忘記這個魚缸（只刪它的配對） |
+| `aqua.debug=1` / `aqua.debug=0` | 印出晃動數值 |
 
-### 什麼時候要重新配對
-
-- 魚缸整片清除（erase flash）後重燒，或魚缸清掉了配對資料
-- StickS3 送過 `aqua.forget`
-
-這時再送一次 `aqua.pair` 靠近即可，StickS3 會自動丟掉舊金鑰重配。
-畫面出現「不是配對的魚缸」也是這個情況。
+魚缸被整片清除重燒，或畫面出現「不是配對的魚缸」，再送一次 `aqua.pair` 就好。
 
 ### 魚缸端需要符合
 
-- 廣播封包帶 128-bit service UUID `8e210001-7b44-4f91-a7d2-1c0a6e120001`
-- Command `…0002`（write with response）、Ack `…0003`（notify）、Status `…0004`（read）
-- Command／Ack 12 bytes、Status 20 bytes，little-endian，version 1
-- 接受 bonding，加密後才開放讀寫；同一個 request ID 重送時不重複餵
+- 廣播封包帶 service UUID `8e210001-7b44-4f91-a7d2-1c0a6e120001`
+- Command `…0002`（write）、Ack `…0003`（notify）、Status `…0004`（read），Protocol v1
+- 接受 bonding；同一個 request ID 重送時不重複餵
 
-### 程式位置
-
-`esp32/main/aquarium/`：協定、距離與手勢判斷（`tests/` 有 host 單元測試）、BMI270 加速度計、
-BLE client、服務 task。和原本程式的接點都用 `CONFIG_BOWWOW_AQUARIUM` 包住，關掉就和沒加一樣。
+程式在 `esp32/main/aquarium/`，和原本程式的接點都用 `CONFIG_BOWWOW_AQUARIUM` 包住，關掉就和沒加一樣。
+想改回「扶正再傾倒」的餵法，打開 `CONFIG_BOWWOW_AQUARIUM_POUR`（再用 `aqua.cal` 校正扶正姿勢）。
 
 ## 設定開關
 
@@ -117,6 +105,7 @@ BLE client、服務 task。和原本程式的接點都用 `CONFIG_BOWWOW_AQUARIU
 | `MUSE_HOME_WIFI_NAME` | 待機顯示 Wi-Fi 名稱 |
 | `MUSE_HOME_CLOCK` | 待機顯示日期時間 |
 | `BOWWOW_AQUARIUM` | 電子魚缸餵食技能（會一併打開 BLE 掃描與 central 角色） |
+| `BOWWOW_AQUARIUM_POUR` | 魚缸改用「扶正再傾倒」餵食（預設晃動） |
 
 ## 授權
 
