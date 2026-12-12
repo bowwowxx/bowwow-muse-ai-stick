@@ -45,3 +45,7 @@ CONFIG_MUSE_HOME_CLOCK_UTC_OFFSET_MIN=480
 # little PSRAM for the avatar clips to start.
 CONFIG_MUSE_CJK_FONT=y
 CONFIG_MUSE_CJK_FONT_TC_SUBSET=y
+
+# Bowwow Aquarium feeding skill: near the paired Holo Aquarium, hold upright,
+# then pour; GATT client on the existing NimBLE host. Console: >aqua.
+CONFIG_BOWWOW_AQUARIUM=y

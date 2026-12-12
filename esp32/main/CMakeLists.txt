@@ -198,6 +198,11 @@ endif()
 if(CONFIG_HOMEHUB_SENSECAP_SENSORS)
     list(APPEND GADGET_SRCS "sensecap_sensors.c")
 endif()
+
+if(CONFIG_BOWWOW_AQUARIUM)
+    list(APPEND GADGET_SRCS "aquarium/aquarium_protocol.c" "aquarium/aquarium_motion.c"
+        "aquarium/aquarium_imu.c" "aquarium/aquarium_bmi270_config.c" "aquarium/aquarium_ble.c" "aquarium/aquarium_service.c")
+endif()
 if(CONFIG_HOMEHUB_RETERMINAL_SHT4X)
     list(APPEND GADGET_SRCS "reterminal_sht4x.c")
 endif()
@@ -216,7 +221,7 @@ endif()
 
 idf_component_register(
     SRCS ${GADGET_SRCS}
-    INCLUDE_DIRS "."
+    INCLUDE_DIRS "." "aquarium"
     PRIV_INCLUDE_DIRS "../avatar"
     REQUIRES ${GADGET_REQUIRES}
 )

@@ -63,6 +63,9 @@
 #include "device_key.h"
 #include "wifi_mgr.h"
 #include "wifi_known.h"
+#if CONFIG_BOWWOW_AQUARIUM
+#include "aquarium_service.h"
+#endif
 #include "network_proxy_tls.h"
 #include "customer_product_info.h"
 #include "ble_coex.h"
@@ -5914,6 +5917,9 @@ void app_run(void) {
         }
 #else
         start_ble_setup_server_if_needed();
+#endif
+#if CONFIG_BOWWOW_AQUARIUM
+        aquarium_service_start();   // the feeding skill, on the stack just started
 #endif
 #elif CONFIG_MUSE_GADGET_BLE_AUDIO && !CONFIG_MUSE_BOARD_CROWPANEL_ADVANCE_43
         // musegadgets BLE audio advertises from here on.

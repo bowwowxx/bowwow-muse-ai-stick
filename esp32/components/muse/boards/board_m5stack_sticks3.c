@@ -84,6 +84,15 @@ static const char *TAG = "board";
 #define SPK_PA_PIN 3               /* es8311's pa_pin, routed to the PMIC by s_pmic_gpio */
 
 static i2c_master_bus_handle_t s_i2c;
+
+#if CONFIG_BOWWOW_AQUARIUM
+/* The board's I2C bus, for the aquarium skill's BMI270 reads (main/aquarium). */
+i2c_master_bus_handle_t muse_board_sticks3_i2c_bus(void);
+i2c_master_bus_handle_t muse_board_sticks3_i2c_bus(void)
+{
+    return s_i2c;
+}
+#endif
 static i2c_master_dev_handle_t s_pmic;
 static esp_lcd_panel_handle_t s_panel;
 static muse_gpio_button_t s_talk, s_aux;

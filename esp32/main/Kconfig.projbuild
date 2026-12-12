@@ -1016,4 +1016,80 @@ config MUSE_GADGET_TEST_BUILD
         the token proof, allows bench streams, and notifies every factory-test press. Muse's
         phone setup service (components/muse/muse_ble.c) works the same in every build.
 
+
+    menu "Bowwow Aquarium feeding skill"
+        depends on MUSE_BOARD_M5STACK_STICKS3 && BT_NIMBLE_ENABLED
+
+    config BOWWOW_AQUARIUM
+        bool "Feed the Bowwow Holo Aquarium by pouring the StickS3"
+        default n
+        select BT_NIMBLE_ROLE_CENTRAL
+        select BT_NIMBLE_ROLE_OBSERVER
+        help
+            Near a paired ESP32-C6 Holo Aquarium (Bowwow Aquarium BLE
+            Protocol v1), hold the StickS3 upright, then pour it like a feed
+            box: the tank drops 12 pellets. A GATT client on the existing
+            NimBLE host, the BMI270 accelerometer only while near, and short
+            hints through the existing caption. Console: >aqua.
+
+    config BOWWOW_AQUARIUM_DEFAULT_ON
+        bool "Skill on until turned off (>aqua.off)"
+        depends on BOWWOW_AQUARIUM
+        default y
+
+    config BOWWOW_AQUARIUM_CONNECT_DBM
+        int "Advertisement RSSI to connect at (dBm)"
+        depends on BOWWOW_AQUARIUM
+        range -100 0
+        default -60
+
+    config BOWWOW_AQUARIUM_NEAR_DBM
+        int "Connection RSSI EMA that counts as near (dBm, held 800 ms)"
+        depends on BOWWOW_AQUARIUM
+        range -100 0
+        default -45
+
+    config BOWWOW_AQUARIUM_FAR_DBM
+        int "Connection RSSI EMA that counts as far (dBm, held 1500 ms)"
+        depends on BOWWOW_AQUARIUM
+        range -100 0
+        default -65
+
+    config BOWWOW_AQUARIUM_TILT_DEG
+        int "Pour: tilt from upright (degrees)"
+        depends on BOWWOW_AQUARIUM
+        range 30 170
+        default 60
+
+    config BOWWOW_AQUARIUM_EXIT_DOT_PCT
+        int "Pour: feed opening's downward component (percent)"
+        depends on BOWWOW_AQUARIUM
+        range -100 100
+        default 20
+
+    config BOWWOW_AQUARIUM_UPRIGHT_X
+        int "Upright gravity, chip x (hundredths of g)"
+        depends on BOWWOW_AQUARIUM
+        range -100 100
+        default 0
+
+    config BOWWOW_AQUARIUM_UPRIGHT_Y
+        int "Upright gravity, chip y (hundredths of g)"
+        depends on BOWWOW_AQUARIUM
+        range -100 100
+        default -100
+
+    config BOWWOW_AQUARIUM_UPRIGHT_Z
+        int "Upright gravity, chip z (hundredths of g)"
+        depends on BOWWOW_AQUARIUM
+        range -100 100
+        default 0
+
+    config BOWWOW_AQUARIUM_IMU_ADDR
+        hex "BMI270 I2C address"
+        depends on BOWWOW_AQUARIUM
+        default 0x68
+
+    endmenu
+
 endmenu

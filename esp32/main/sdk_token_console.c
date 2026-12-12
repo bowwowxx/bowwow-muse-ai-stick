@@ -53,6 +53,10 @@
 #include "hal/usb_serial_jtag_ll.h"
 #endif
 
+#if CONFIG_BOWWOW_AQUARIUM
+#include "aquarium_service.h"
+#endif
+
 static const char *TAG = "link.sdk_token";
 
 #define COMMAND "sdk_token="
@@ -121,6 +125,9 @@ done:
 
 bool sdk_token_console_command(const char *line) {
     if (proxy_command(line)) return true;
+#if CONFIG_BOWWOW_AQUARIUM
+    if (aquarium_console_command(line)) return true;
+#endif
     if (!strcmp(line, "version")) {
         // The web flasher reads the version back before it says Done.
         printf("@version %s\n", esp_app_get_description()->version);
