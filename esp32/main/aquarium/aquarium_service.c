@@ -386,6 +386,8 @@ static void run_console_requests(uint32_t now)
     if (s_req_pair) {
         s_req_pair = false;
         aqb_set_pairing_until(now + PAIR_WINDOW_MS);
+        s_retry_at = now;   /* a tank refused before pairing: try it again now */
+        s_backoff_ms = BACKOFF_MIN_MS;
         printf("@aqua pairing window open 60 s\n");
         hint("魚缸配對開啟 60秒");
     }
@@ -419,6 +421,7 @@ static void run_console_requests(uint32_t now)
                 memcpy(s_gcfg.upright, sum, sizeof(sum));
                 for (int i = 0; i < 3; i++) s_gcfg.exit_axis[i] = -sum[i];
                 aq_gesture_init(&s_gesture, &s_gcfg);
+                if (s_state == S_NEAR) aq_gesture_set_active(&s_gesture, true);   /* init leaves it idle */
                 save_cal(sum);
                 printf("@aqua calibrated: upright = this pose, feed opening = its top\n");
             }

@@ -1025,6 +1025,7 @@ config MUSE_GADGET_TEST_BUILD
         default n
         select BT_NIMBLE_ROLE_CENTRAL
         select BT_NIMBLE_ROLE_OBSERVER
+        select BT_CTRL_BLE_SCAN
         help
             Near a paired ESP32-C6 Holo Aquarium (Bowwow Aquarium BLE
             Protocol v1), hold the StickS3 upright, then pour it like a feed
