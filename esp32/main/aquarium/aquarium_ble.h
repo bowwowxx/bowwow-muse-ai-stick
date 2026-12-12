@@ -47,6 +47,8 @@ bool aqb_linked(void);      /* LINK_UP posted and still connected */
 void aqb_disconnect(void);
 /* Forget all link state without touching the stack (it stopped under us). */
 void aqb_reset(void);
+/* The authorized tank, if any. */
+bool aqb_authorized(ble_addr_t *out);
 
 int aqb_write_cmd(const uint8_t cmd[AQ_CMD_LEN]);
 int aqb_read_status(void);

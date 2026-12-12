@@ -24,6 +24,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "host/ble_store.h"
 #include "nvs.h"
 #include "sdkconfig.h"
 
@@ -99,7 +100,8 @@ static void hint(const char *text)
 
 /* Deferred NVS writes: the task's PSRAM stack can't run flash operations. */
 typedef struct {
-    bool en_set, peer_set, cal_set;
+    bool en_set, peer_set, cal_set, unbond;
+    ble_addr_t unbond_addr;
     uint8_t en;
     bool has_peer;
     ble_addr_t peer;
@@ -126,6 +128,7 @@ static void nvs_write_now(void *arg)
         else nvs_erase_key(h, "peer");
     }
     if (j.cal_set) nvs_set_blob(h, "cal", j.cal, sizeof(j.cal));
+    if (j.unbond) ble_store_util_delete_peer(&j.unbond_addr);   /* only this tank's keys */
     nvs_set_u8(h, "ver", NVS_VERSION);
     esp_err_t err = nvs_commit(h);
     nvs_close(h);
@@ -393,6 +396,13 @@ static void run_console_requests(uint32_t now)
     }
     if (s_req_forget) {
         s_req_forget = false;
+        ble_addr_t old;
+        if (aqb_authorized(&old)) {
+            portENTER_CRITICAL(&s_nvs_lock);
+            s_nvs_job.unbond = true;
+            s_nvs_job.unbond_addr = old;
+            portEXIT_CRITICAL(&s_nvs_lock);
+        }
         save_peer(NULL);
         aqb_set_authorized(NULL);
         stop_link();

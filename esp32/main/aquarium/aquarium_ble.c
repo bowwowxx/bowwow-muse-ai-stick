@@ -64,6 +64,12 @@ void aqb_set_authorized(const ble_addr_t *peer)
 
 void aqb_set_pairing_until(uint32_t until_ms) { s_pair_until = until_ms; }
 
+bool aqb_authorized(ble_addr_t *out)
+{
+    if (s_has_auth) *out = s_auth;
+    return s_has_auth;
+}
+
 static bool pairing_open(void) { return s_pair_until && (int32_t)(s_pair_until - now_ms()) > 0; }
 
 bool aqb_scanning(void) { return s_st == ST_SCANNING; }
@@ -215,6 +221,13 @@ static int on_gap(struct ble_gap_event *event, void *arg)
         return 0;
     case BLE_GAP_EVENT_ENC_CHANGE:
         if (event->enc_change.status != 0) {
+            /* The tank forgot us (erased or re-flashed whole): our old keys can't
+             * work. In the pairing window, drop them so the next try pairs anew. */
+            struct ble_gap_conn_desc d;
+            if (pairing_open() && ble_gap_conn_find(event->enc_change.conn_handle, &d) == 0) {
+                ESP_LOGW(TAG, "stale keys for the tank: deleting them to pair again");
+                ble_store_util_delete_peer(&d.peer_id_addr);
+            }
             fail("encryption", event->enc_change.status);
         } else if (s_st == ST_SECURING) {
             secured(event->enc_change.conn_handle);
