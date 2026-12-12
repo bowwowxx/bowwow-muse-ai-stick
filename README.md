@@ -51,8 +51,7 @@ ESP32-S3 只支援 2.4GHz。用 iPhone 熱點的話，要打開「最大化相�
 
 ## 電子魚缸餵食
 
-StickS3 當「飼料盒」，搭配 ESP32-C6 的 Holo Aquarium（Bowwow Aquarium BLE Protocol v1）。
-不用按任何鍵，全靠藍牙距離和動作感測。
+這個 StickS3 當「飼料盒」，搭配魚缸。不用按任何鍵，全靠藍牙距離和動作感測。
 
 ### 第一次設定（各做一次）
 
