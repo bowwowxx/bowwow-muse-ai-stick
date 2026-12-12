@@ -1314,6 +1314,11 @@ static void go_idle(const char *caption)
 
 /* Errors and status stay up; a press too short to count only needs a hint,
  * which clears itself (#283). */
+#if CONFIG_BOWWOW_AQUARIUM
+/* The aquarium skill (main/aquarium/aquarium_service.c) defines the real one. */
+__attribute__((weak)) void aquarium_talk_tap(void) {}
+#endif
+
 static void too_short(const char *hint)
 {
     muse_state_set_progress(0);
@@ -2839,7 +2844,12 @@ static void voice_task(void *arg)
                     pre_reset();
 #endif
                 } else {
+#if CONFIG_BOWWOW_AQUARIUM
+                    too_short("");   /* the aquarium skill shows its own hint */
+                    aquarium_talk_tap();   /* a tap of the talk key: connect to the aquarium */
+#else
                     too_short("Hold to talk");   /* a tap of the talk key: a hint (#283) */
+#endif
                 }
                 continue;
             }

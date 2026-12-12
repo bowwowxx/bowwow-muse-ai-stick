@@ -156,3 +156,66 @@ const char *aq_gesture_state_name(aq_gesture_state_t s)
     }
     return "?";
 }
+
+/* ---- Shake ------------------------------------------------------------- */
+
+void aq_shake_defaults(aq_shake_cfg_t *cfg)
+{
+    *cfg = (aq_shake_cfg_t){
+        .peak_g = 1.8f,
+        .quiet_g = 1.3f,
+        .peaks = 3,
+        .window_ms = 1000,
+        .min_gap_ms = 100,
+        .cooldown_ms = 5000,
+        .rearm_quiet_ms = 600,
+    };
+}
+
+void aq_shake_init(aq_shake_t *s, const aq_shake_cfg_t *cfg)
+{
+    memset(s, 0, sizeof(*s));
+    s->cfg = *cfg;
+}
+
+void aq_shake_set_active(aq_shake_t *s, bool active)
+{
+    aq_shake_cfg_t cfg = s->cfg;
+    aq_shake_init(s, &cfg);
+    s->active = active;
+}
+
+aq_gesture_event_t aq_shake_update(aq_shake_t *s, float ax, float ay, float az, uint32_t now_ms)
+{
+    if (!s->active) return AQG_EV_NONE;
+    float mag = sqrtf(ax * ax + ay * ay + az * az);
+    s->last_mag = mag;
+    if (s->in_peak) {
+        if (mag <= s->cfg.quiet_g) s->in_peak = false;
+    } else if (mag >= s->cfg.peak_g) {
+        s->in_peak = true;
+        if (!s->last_peak_at || now_ms - s->last_peak_at >= s->cfg.min_gap_ms) {
+            if (s->count == 0 || now_ms - s->first_at > s->cfg.window_ms) {
+                s->count = 1;
+                s->first_at = now_ms;
+            } else {
+                s->count++;
+            }
+        }
+        s->last_peak_at = now_ms;
+    }
+    if (s->locked) {
+        if (now_ms - s->fed_at >= s->cfg.cooldown_ms && now_ms - s->last_peak_at >= s->cfg.rearm_quiet_ms) {
+            s->locked = false;
+            s->count = 0;
+        }
+        return AQG_EV_NONE;
+    }
+    if (s->count >= s->cfg.peaks) {
+        s->locked = true;
+        s->fed_at = now_ms;
+        s->count = 0;
+        return AQG_EV_FEED;
+    }
+    return AQG_EV_NONE;
+}

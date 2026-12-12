@@ -84,6 +84,35 @@ void aq_gesture_set_active(aq_gesture_t *g, bool active);
 aq_gesture_event_t aq_gesture_update(aq_gesture_t *g, float ax, float ay, float az, uint32_t now_ms);
 const char *aq_gesture_state_name(aq_gesture_state_t s);
 
+/* ---- Shake gesture --------------------------------------------------- */
+
+typedef struct {
+    float peak_g;           /* 1.8: |a| at or above this starts a peak ... */
+    float quiet_g;          /* 1.3: ... which ends when |a| falls to this */
+    int peaks;              /* 3 peaks (two shakes give about four) ... */
+    uint32_t window_ms;     /* ... within 1000 ms: feed */
+    uint32_t min_gap_ms;    /* 100: a bounce isn't another peak */
+    uint32_t cooldown_ms;   /* 5000 */
+    uint32_t rearm_quiet_ms;/* 600: still that long after the cooldown to re-arm */
+} aq_shake_cfg_t;
+
+typedef struct {
+    aq_shake_cfg_t cfg;
+    bool active;
+    bool in_peak;
+    bool locked;
+    int count;
+    uint32_t first_at, last_peak_at, fed_at;
+    float last_mag;         /* for debug logs */
+} aq_shake_t;
+
+void aq_shake_defaults(aq_shake_cfg_t *cfg);
+void aq_shake_init(aq_shake_t *s, const aq_shake_cfg_t *cfg);
+/* Near: counting; not near: forget everything. */
+void aq_shake_set_active(aq_shake_t *s, bool active);
+/* One accelerometer sample in g; AQG_EV_FEED once per shake burst. */
+aq_gesture_event_t aq_shake_update(aq_shake_t *s, float ax, float ay, float az, uint32_t now_ms);
+
 #ifdef __cplusplus
 }
 #endif

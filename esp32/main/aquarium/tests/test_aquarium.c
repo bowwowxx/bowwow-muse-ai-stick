@@ -223,12 +223,75 @@ static void test_gesture(void)
     CHECK(feeds == 2);
 }
 
+/* 40 Hz samples at 1 g, except |a| = 2.5 g at the listed peak times (ms). */
+static int shake_run(aq_shake_t *sh, uint32_t t0, uint32_t dur, const uint32_t *peaks, int n)
+{
+    int feeds = 0;
+    for (uint32_t t = 0; t < dur; t += 25) {
+        float m = 1.0f;
+        for (int i = 0; i < n; i++) {
+            if (t <= peaks[i] && peaks[i] < t + 25) m = 2.5f;
+        }
+        if (aq_shake_update(sh, 0.0f, m, 0.0f, t0 + t) == AQG_EV_FEED) feeds++;
+    }
+    return feeds;
+}
+
+static void test_shake(void)
+{
+    aq_shake_cfg_t c;
+    aq_shake_defaults(&c);
+    aq_shake_t sh;
+    const uint32_t two_shakes[] = { 100, 250, 400, 550 };
+    const uint32_t one_swing[] = { 100, 250 };
+    const uint32_t slow[] = { 100, 700, 1300 };
+    const uint32_t bounce[] = { 100, 125, 150 };
+
+    aq_shake_init(&sh, &c);
+    CHECK(shake_run(&sh, 1000, 2000, two_shakes, 4) == 0);      /* not near */
+
+    aq_shake_set_active(&sh, true);
+    CHECK(shake_run(&sh, 1000, 3000, NULL, 0) == 0);            /* held still */
+    CHECK(shake_run(&sh, 4000, 2000, two_shakes, 4) == 1);      /* two shakes: one feed */
+
+    aq_shake_set_active(&sh, true);
+    CHECK(shake_run(&sh, 10000, 2000, one_swing, 2) == 0);      /* one swing isn't enough */
+    aq_shake_set_active(&sh, true);
+    CHECK(shake_run(&sh, 20000, 3000, slow, 3) == 0);           /* too slow */
+    aq_shake_set_active(&sh, true);
+    CHECK(shake_run(&sh, 30000, 2000, bounce, 3) == 0);         /* a set-down bounce */
+
+    /* Shaking for 10 s feeds once; still for a moment, then shaking again, feeds again. */
+    uint32_t cont[80];
+    for (int i = 0; i < 80; i++) cont[i] = 100 + (uint32_t)i * 125;
+    aq_shake_set_active(&sh, true);
+    CHECK(shake_run(&sh, 40000, 10200, cont, 80) == 1);
+    CHECK(shake_run(&sh, 50200, 1000, NULL, 0) == 0);
+    CHECK(shake_run(&sh, 51200, 2000, two_shakes, 4) == 1);
+
+    /* Within the cooldown: a second burst doesn't feed. */
+    aq_shake_set_active(&sh, true);
+    CHECK(shake_run(&sh, 60000, 1000, two_shakes, 4) == 1);
+    CHECK(shake_run(&sh, 61000, 1000, two_shakes, 4) == 0);
+    CHECK(shake_run(&sh, 62000, 5000, NULL, 0) == 0);
+    CHECK(shake_run(&sh, 67000, 1000, two_shakes, 4) == 1);
+
+    /* Leaving forgets a half-done burst. */
+    aq_shake_set_active(&sh, true);
+    CHECK(shake_run(&sh, 70000, 300, two_shakes, 2) == 0);
+    aq_shake_set_active(&sh, false);
+    aq_shake_set_active(&sh, true);
+    const uint32_t last[] = { 100 };
+    CHECK(shake_run(&sh, 70300, 1000, last, 1) == 0);
+}
+
 int main(void)
 {
     test_vectors();
     test_rejects();
     test_proximity();
     test_gesture();
+    test_shake();
     printf("%d passed, %d failed\n", s_pass, s_fail);
     return s_fail ? 1 : 0;
 }

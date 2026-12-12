@@ -112,11 +112,11 @@ bool aq_imu_open(void)
                  (long long)((esp_timer_get_time() - t0) / 1000));
         if (!s_loaded) return false;
     }
-    /* Accelerometer only: on, 100 Hz, normal filter, +/-2 g. */
+    /* Accelerometer only: on, 100 Hz, normal filter, +/-4 g. */
     esp_err_t err = wr(REG_PWR_CONF, 0x00);   /* advanced power save off */
     vTaskDelay(pdMS_TO_TICKS(2));
     err = err ? err : wr(REG_ACC_CONF, 0xA8);
-    err = err ? err : wr(REG_ACC_RANGE, 0x00);
+    err = err ? err : wr(REG_ACC_RANGE, 0x01);   /* +/-4 g: room for shakes */
     err = err ? err : wr(REG_PWR_CTRL, 0x04);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "open: %s", esp_err_to_name(err));
@@ -142,7 +142,7 @@ bool aq_imu_read(float out_g[3])
     if (rd(REG_ACC_X, b, sizeof(b)) != ESP_OK) return false;
     for (int i = 0; i < 3; i++) {
         int16_t raw = (int16_t)(b[2 * i] | b[2 * i + 1] << 8);
-        out_g[i] = raw / 16384.0f;   /* +/-2 g */
+        out_g[i] = raw / 8192.0f;   /* +/-4 g */
     }
     return true;
 }

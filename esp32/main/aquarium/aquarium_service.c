@@ -1,9 +1,10 @@
 /*
  * Bowwow Aquarium feeding skill: coordination task.
  *
- *   DISABLED -> SEARCHING -> (connecting) -> LINKED_FAR -> NEAR [gesture:
- *   WAIT_UPRIGHT -> ARMED -> (pour) FEED_PENDING -> LOCKED -> ARMED] ;
- *   SUSPENDED while Muse talks, Phone setup advertises or the stack is down.
+ *   STANDBY (no scan, no link) -- talk-key tap --> SEARCHING -> CONNECTING ->
+ *   READY (shake to feed; NEAR kept fresh) -- 60 s without a feed --> STANDBY.
+ *   SUSPENDED while Muse talks, Phone setup advertises or the stack is down;
+ *   DISABLED by >aqua.off.
  *
  * One task with its stack in PSRAM (as main/voice.c's), so the skill keeps the
  * internal heap's largest block: it never touches flash itself. Settings are
@@ -39,21 +40,21 @@ static const char *TAG = "aqua";
 
 #define NVS_NS "bw_aqua"
 #define NVS_VERSION 1
-#define TICK_FAR_MS 200
-#define TICK_NEAR_MS 25           /* 40 Hz accelerometer while near */
-#define RSSI_EVERY_MS 200
+#define TICK_IDLE_MS 200
+#define TICK_READY_MS 25          /* 40 Hz accelerometer while ready */
+#define RSSI_EVERY_MS 1000        /* status only */
 #define NEAR_REFRESH_MS 2000
+#define SESSION_MS 60000          /* a tap or a feed: linked this long */
+#define FIND_MS 15000             /* no tank found this long: give up */
 #define ACK_TIMEOUT_MS 1200
 #define ACK_RETRIES 2
-#define NEVER_NEAR_MS 20000       /* linked but never close: let it go */
 #define PAIR_WINDOW_MS 60000
 #define BACKOFF_MIN_MS 2000
-#define BACKOFF_MAX_MS 60000
-#define AFTER_FAR_MS 3000
+#define BACKOFF_MAX_MS 8000
 
-typedef enum { S_DISABLED, S_SUSPENDED, S_SEARCHING, S_CONNECTING, S_LINKED_FAR, S_NEAR } svc_state_t;
+typedef enum { S_DISABLED, S_SUSPENDED, S_STANDBY, S_SEARCHING, S_CONNECTING, S_READY } svc_state_t;
 
-static const char *const STATE_NAMES[] = { "disabled", "suspended", "searching", "connecting", "linked_far", "near" };
+static const char *const STATE_NAMES[] = { "disabled", "suspended", "standby", "searching", "connecting", "ready" };
 
 typedef struct {
     bool active;
@@ -64,20 +65,27 @@ typedef struct {
 } pending_t;
 
 /* Console requests, picked up by the task (NVS from its own stack). */
-static volatile bool s_req_enable, s_req_disable, s_req_pair, s_req_forget, s_req_cal, s_req_status, s_req_imu;
+static volatile bool s_req_session, s_req_enable, s_req_disable, s_req_pair, s_req_forget, s_req_cal, s_req_status, s_req_imu;
 static volatile bool s_debug;
 
 static QueueHandle_t s_q;
 static svc_state_t s_state = S_DISABLED;
 static bool s_enabled;
-static aq_prox_t s_prox;
 static aq_gesture_t s_gesture;
 static aq_gesture_cfg_t s_gcfg;
+static aq_shake_t s_shake;   /* the default feed gesture; pour with BOWWOW_AQUARIUM_POUR */
+
+#if CONFIG_BOWWOW_AQUARIUM_POUR
+#define READY_HINT "魚缸已連線 請扶正再倒"
+#else
+#define READY_HINT "魚缸已連線 晃兩下餵食"
+#endif
 static aq_status_t s_status;
 static bool s_has_status;
 static uint32_t s_req_ctr;
 static pending_t s_pending;
-static uint32_t s_backoff_ms = BACKOFF_MIN_MS, s_retry_at, s_linked_at, s_last_rssi_at, s_last_near_at, s_last_dbg;
+static uint32_t s_backoff_ms = BACKOFF_MIN_MS, s_retry_at, s_last_rssi_at, s_last_near_at, s_last_dbg;
+static uint32_t s_session_until, s_find_until;   /* 0: no session */
 static bool s_imu_on;
 static int s_rssi;
 static uint32_t s_feeds_sent, s_feeds_ok;
@@ -217,8 +225,9 @@ static void send_simple(aq_op_t op)
 
 static void leave_near(bool send_far)
 {
-    if (s_state == S_NEAR && send_far) send_simple(AQ_OP_FAR);
+    if (s_state == S_READY && send_far) send_simple(AQ_OP_FAR);
     aq_gesture_set_active(&s_gesture, false);
+    aq_shake_set_active(&s_shake, false);
     imu_set(false);
 }
 
@@ -227,14 +236,13 @@ static void pending_unconfirmed(const char *why)
     if (!s_pending.active) return;
     ESP_LOGW(TAG, "feed %08lx unconfirmed: %s", (unsigned long)s_pending.id, why);
     s_pending.active = false;
-    hint("餵食未確認 請扶正再試");
+    hint("餵食未確認 請再試");
 }
 
 static void link_down(void)
 {
     pending_unconfirmed("link lost");
     leave_near(false);
-    aq_prox_reset(&s_prox);
     s_has_status = false;
 }
 
@@ -296,12 +304,8 @@ static void handle_event(const aqb_event_t *ev, uint32_t now)
         s_status = ev->status;
         s_has_status = true;
         s_incompatible = false;
-        s_linked_at = now;
-        s_last_near_at = now;
-        aq_prox_reset(&s_prox);
         s_backoff_ms = BACKOFF_MIN_MS;
-        set_state(S_LINKED_FAR);
-        break;
+        break;   /* the loop makes it READY while a session lasts */
     case AQB_EV_STATUS:
         s_status = ev->status;
         s_has_status = true;
@@ -315,18 +319,18 @@ static void handle_event(const aqb_event_t *ev, uint32_t now)
         break;
     case AQB_EV_UNAUTHORIZED:
         hint("不是配對的魚缸");
-        backoff(now, BACKOFF_MAX_MS);
+        s_session_until = 0;   /* no use trying again: pair first */
         break;
     case AQB_EV_INCOMPATIBLE:
         s_incompatible = true;
         hint("魚缸版本不相容");
-        backoff(now, BACKOFF_MAX_MS);
+        s_session_until = 0;
         break;
     case AQB_EV_LINK_DOWN:
         link_down();
-        if (s_state != S_DISABLED && s_state != S_SUSPENDED) {
-            set_state(S_SEARCHING);
-            if (!due(s_retry_at, now)) break;   /* a longer backoff already set */
+        if (s_session_until && s_state != S_DISABLED && s_state != S_SUSPENDED) {
+            set_state(S_SEARCHING);   /* lost mid-session: find it again */
+            s_find_until = now + FIND_MS;
             backoff(now, s_backoff_ms);
             s_backoff_ms = s_backoff_ms * 2 > BACKOFF_MAX_MS ? BACKOFF_MAX_MS : s_backoff_ms * 2;
         }
@@ -352,28 +356,61 @@ static void tick_near(uint32_t now)
     if (!s_imu_on) return;
     float a[3];
     if (!aq_imu_read(a)) return;
+#if CONFIG_BOWWOW_AQUARIUM_POUR
     aq_gesture_event_t ev = aq_gesture_update(&s_gesture, a[0], a[1], a[2], now);
     if (s_debug && now - s_last_dbg >= 250) {
         s_last_dbg = now;
         printf("@aqua imu %.2f %.2f %.2f tilt=%.0f exit=%.2f %s\n", a[0], a[1], a[2], s_gesture.last_tilt_deg,
                s_gesture.last_exit_dot, aq_gesture_state_name(s_gesture.state));
     }
+#else
+    aq_gesture_event_t ev = aq_shake_update(&s_shake, a[0], a[1], a[2], now);
+    if (s_debug && (now - s_last_dbg >= 250 || s_shake.last_mag >= s_shake.cfg.peak_g)) {
+        s_last_dbg = now;
+        printf("@aqua imu |a|=%.2f peaks=%d%s\n", s_shake.last_mag, s_shake.count, s_shake.locked ? " locked" : "");
+    }
+#endif
     if (ev == AQG_EV_ARMED) {
         ESP_LOGI(TAG, "armed: pour to feed");
     } else if (ev == AQG_EV_FEED) {
         if (s_pending.active || !aqb_linked() || !s_has_status) {
-            ESP_LOGI(TAG, "pour ignored (pending or not linked)");
+            ESP_LOGI(TAG, "gesture ignored (pending or not linked)");
             return;
         }
         s_pending = (pending_t){ true, aq_next_request_id(&s_req_ctr), s_status.boot_id, now, 0 };
+        s_session_until = now + SESSION_MS;
         s_feeds_sent++;
         send_feed(now, false);
         hint("餵食中...");
     }
 }
 
+static void start_session(uint32_t now)
+{
+    s_session_until = now + SESSION_MS;
+    if (aqb_linked()) {
+        hint(READY_HINT);
+        return;
+    }
+    s_find_until = now + FIND_MS;
+    s_retry_at = now;
+    s_backoff_ms = BACKOFF_MIN_MS;
+    hint("連線魚缸中...");
+}
+
 static void run_console_requests(uint32_t now)
 {
+    if (s_req_session) {
+        s_req_session = false;
+        ble_addr_t peer;
+        if (!s_enabled) {
+            ESP_LOGI(TAG, "tap: skill off");
+        } else if (!aqb_authorized(&peer)) {
+            hint("請先配對魚缸");
+        } else {
+            start_session(now);
+        }
+    }
     if (s_req_enable) {
         s_req_enable = false;
         s_enabled = true;
@@ -389,8 +426,7 @@ static void run_console_requests(uint32_t now)
     if (s_req_pair) {
         s_req_pair = false;
         aqb_set_pairing_until(now + PAIR_WINDOW_MS);
-        s_retry_at = now;   /* a tank refused before pairing: try it again now */
-        s_backoff_ms = BACKOFF_MIN_MS;
+        start_session(now);   /* look for the tank now */
         printf("@aqua pairing window open 60 s\n");
         hint("魚缸配對開啟 60秒");
     }
@@ -431,7 +467,7 @@ static void run_console_requests(uint32_t now)
                 memcpy(s_gcfg.upright, sum, sizeof(sum));
                 for (int i = 0; i < 3; i++) s_gcfg.exit_axis[i] = -sum[i];
                 aq_gesture_init(&s_gesture, &s_gcfg);
-                if (s_state == S_NEAR) aq_gesture_set_active(&s_gesture, true);   /* init leaves it idle */
+                if (s_state == S_READY) aq_gesture_set_active(&s_gesture, true);   /* init leaves it idle */
                 save_cal(sum);
                 printf("@aqua calibrated: upright = this pose, feed opening = its top\n");
             }
@@ -441,9 +477,15 @@ static void run_console_requests(uint32_t now)
     if (s_req_status) {
         s_req_status = false;
         UBaseType_t hw = uxTaskGetStackHighWaterMark(NULL);
-        printf("@aqua state=%s enabled=%d gesture=%s rssi=%d ema=%.1f imu=%d pending=%d sent=%lu ok=%lu"
+        printf("@aqua state=%s enabled=%d gesture=%s rssi=%d session_s=%ld imu=%d pending=%d sent=%lu ok=%lu"
                " incompatible=%d stack_free=%u\n",
-               STATE_NAMES[s_state], s_enabled, aq_gesture_state_name(s_gesture.state), s_rssi, s_prox.ema,
+               STATE_NAMES[s_state], s_enabled,
+#if CONFIG_BOWWOW_AQUARIUM_POUR
+               aq_gesture_state_name(s_gesture.state),
+#else
+               !s_shake.active ? "idle" : s_shake.locked ? "shake_locked" : "shake_ready",
+#endif
+               s_rssi, s_session_until ? (long)((int32_t)(s_session_until - now) / 1000) : 0L,
                s_imu_on, s_pending.active, (unsigned long)s_feeds_sent, (unsigned long)s_feeds_ok, s_incompatible,
                (unsigned)hw);
         if (aqb_linked()) aqb_read_status();   /* one read on request, never polled */
@@ -456,7 +498,7 @@ static void task(void *arg)
     s_req_ctr = esp_random();
     for (;;) {
         aqb_event_t ev;
-        uint32_t wait = s_imu_on ? TICK_NEAR_MS : TICK_FAR_MS;
+        uint32_t wait = s_imu_on ? TICK_READY_MS : TICK_IDLE_MS;
         while (xQueueReceive(s_q, &ev, pdMS_TO_TICKS(wait)) == pdTRUE) {
             handle_event(&ev, now_ms());
             wait = 0;
@@ -488,14 +530,32 @@ static void task(void *arg)
             }
             continue;
         }
-        if (s_state == S_DISABLED || s_state == S_SUSPENDED) {
-            set_state(aqb_linked() ? S_LINKED_FAR : S_SEARCHING);
-            aq_prox_reset(&s_prox);   /* come close again, then upright, to feed */
+        if (s_state == S_DISABLED || s_state == S_SUSPENDED) set_state(S_STANDBY);   /* READY again below */
+
+        /* No session: nothing on the air (a link still closing ends by itself). */
+        if (!s_session_until) {
+            if (s_state != S_STANDBY) {
+                leave_near(true);
+                aqb_scan_stop();
+                aqb_disconnect();
+                set_state(S_STANDBY);
+            }
+            continue;
+        }
+        if (due(s_session_until, now)) {
+            ESP_LOGI(TAG, "session over");
+            hint(aqb_linked() ? "魚缸已斷線" : "找不到魚缸");
+            s_session_until = 0;
+            continue;
         }
 
-        /* Not linked: scan when the backoff allows. */
+        /* Not linked: scan until found, or give up. */
         if (!aqb_linked()) {
-            if (aqb_busy()) {
+            if (due(s_find_until, now)) {
+                ESP_LOGI(TAG, "no tank found");
+                hint("找不到魚缸");
+                s_session_until = 0;
+            } else if (aqb_busy()) {
                 set_state(S_CONNECTING);
             } else {
                 if (s_state != S_SEARCHING) set_state(S_SEARCHING);
@@ -504,41 +564,28 @@ static void task(void *arg)
             continue;
         }
 
-        /* Linked: proximity from the connection's RSSI. */
+        /* Linked: ready to feed, the tank told we're near (its lease is 6 s). */
+        if (s_state != S_READY) {
+            set_state(S_READY);
+            send_simple(AQ_OP_NEAR);
+            s_last_near_at = now;
+            aq_gesture_set_active(&s_gesture, true);
+            aq_shake_set_active(&s_shake, true);
+            imu_set(true);
+            hint(READY_HINT);
+        }
         if (now - s_last_rssi_at >= RSSI_EVERY_MS) {
             s_last_rssi_at = now;
-            if (aqb_rssi(&s_rssi)) {
-                aq_prox_event_t pe = aq_prox_update(&s_prox, s_rssi, now);
-                if (pe == AQ_PROX_NEAR) {
-                    set_state(S_NEAR);
-                    send_simple(AQ_OP_NEAR);
-                    s_last_near_at = now;
-                    aq_gesture_set_active(&s_gesture, true);
-                    imu_set(true);
-                    hint("已靠近魚缸 請扶正");
-                } else if (pe == AQ_PROX_FAR) {
-                    leave_near(true);
-                    set_state(S_LINKED_FAR);
-                    aqb_disconnect();   /* far: let the tank go, scan again later */
-                    backoff(now, AFTER_FAR_MS);
-                }
-            }
+            aqb_rssi(&s_rssi);
         }
-        if (s_state == S_LINKED_FAR && now - s_linked_at >= NEVER_NEAR_MS && !s_prox.near) {
-            ESP_LOGI(TAG, "linked %d s but never close: disconnecting", NEVER_NEAR_MS / 1000);
-            aqb_disconnect();
-            backoff(now, 10000);
+        if (now - s_last_near_at >= NEAR_REFRESH_MS) {
+            s_last_near_at = now;
+            send_simple(AQ_OP_NEAR);   /* new request ID each time */
         }
-        if (s_state == S_NEAR) {
-            if (now - s_last_near_at >= NEAR_REFRESH_MS) {
-                s_last_near_at = now;
-                send_simple(AQ_OP_NEAR);   /* new request ID each time; the lease is 6 s */
-            }
-            tick_near(now);
-        }
+        tick_near(now);
         if (s_pending.active && due(s_pending.sent_at + ACK_TIMEOUT_MS, now)) {
             bool same = s_has_status && s_status.boot_id == s_pending.boot_id;
-            if (s_pending.retries < ACK_RETRIES && aqb_linked() && s_state == S_NEAR && same) {
+            if (s_pending.retries < ACK_RETRIES && aqb_linked() && s_state == S_READY && same) {
                 s_pending.retries++;
                 send_feed(now, true);   /* the same packet, the same request ID */
             } else {
@@ -553,6 +600,9 @@ void aquarium_service_start(void)
     static bool started;
     if (started) return;
     started = true;
+    aq_shake_cfg_t sc;
+    aq_shake_defaults(&sc);
+    aq_shake_init(&s_shake, &sc);
     aq_gesture_defaults(&s_gcfg);
     s_gcfg.upright[0] = CONFIG_BOWWOW_AQUARIUM_UPRIGHT_X / 100.0f;
     s_gcfg.upright[1] = CONFIG_BOWWOW_AQUARIUM_UPRIGHT_Y / 100.0f;
@@ -560,8 +610,6 @@ void aquarium_service_start(void)
     for (int i = 0; i < 3; i++) s_gcfg.exit_axis[i] = -s_gcfg.upright[i];
     s_gcfg.tilt_min_deg = CONFIG_BOWWOW_AQUARIUM_TILT_DEG;
     s_gcfg.exit_dot_min = CONFIG_BOWWOW_AQUARIUM_EXIT_DOT_PCT / 100.0f;
-    aq_prox_cfg_t pc = { CONFIG_BOWWOW_AQUARIUM_NEAR_DBM, 800, CONFIG_BOWWOW_AQUARIUM_FAR_DBM, 1500, 0.25f };
-    aq_prox_init(&s_prox, &pc);
     s_q = xQueueCreate(8, sizeof(aqb_event_t));
     aqb_init(s_q);
     load_settings();   /* here: NVS reads need this caller's internal stack */
@@ -572,6 +620,11 @@ void aquarium_service_start(void)
     }
 }
 
+void aquarium_talk_tap(void)
+{
+    s_req_session = true;   /* the task starts the session */
+}
+
 bool aquarium_console_command(const char *line)
 {
     if (strncmp(line, "aqua", 4) != 0) return false;
@@ -580,13 +633,14 @@ bool aquarium_console_command(const char *line)
     else if (!strcmp(w, ".on")) s_req_enable = true;
     else if (!strcmp(w, ".off")) s_req_disable = true;
     else if (!strcmp(w, ".pair")) s_req_pair = true;
+    else if (!strcmp(w, ".connect")) s_req_session = true;
     else if (!strcmp(w, ".forget")) s_req_forget = true;
     else if (!strcmp(w, ".cal")) s_req_cal = true;
     else if (!strcmp(w, ".imu")) s_req_imu = true;
     else if (!strcmp(w, ".debug=1")) s_debug = true;
     else if (!strcmp(w, ".debug=0")) s_debug = false;
     else {
-        printf("@aqua usage: aqua[.status|.on|.off|.pair|.forget|.cal|.imu|.debug=0/1]\n");
+        printf("@aqua usage: aqua[.status|.connect|.on|.off|.pair|.forget|.cal|.imu|.debug=0/1]\n");
         return true;
     }
     printf("@aqua ok\n");

@@ -1027,11 +1027,12 @@ config MUSE_GADGET_TEST_BUILD
         select BT_NIMBLE_ROLE_OBSERVER
         select BT_CTRL_BLE_SCAN
         help
-            Near a paired ESP32-C6 Holo Aquarium (Bowwow Aquarium BLE
-            Protocol v1), hold the StickS3 upright, then pour it like a feed
-            box: the tank drops 12 pellets. A GATT client on the existing
-            NimBLE host, the BMI270 accelerometer only while near, and short
-            hints through the existing caption. Console: >aqua.
+            Tap the talk key to connect to the paired ESP32-C6 Holo Aquarium
+            (Bowwow Aquarium BLE Protocol v1), then shake the StickS3: the
+            tank drops 12 pellets. Linked 60 s after the tap or the last feed,
+            otherwise nothing on the air. A GATT client on the existing NimBLE
+            host, the BMI270 accelerometer only while linked, and short hints
+            through the existing caption. Console: >aqua.
 
     config BOWWOW_AQUARIUM_DEFAULT_ON
         bool "Skill on until turned off (>aqua.off)"
@@ -1039,22 +1040,21 @@ config MUSE_GADGET_TEST_BUILD
         default y
 
     config BOWWOW_AQUARIUM_CONNECT_DBM
-        int "Advertisement RSSI to connect at (dBm)"
+        int "Weakest advertisement RSSI to connect at after a tap (dBm)"
         depends on BOWWOW_AQUARIUM
         range -100 0
-        default -60
+        default -80
 
-    config BOWWOW_AQUARIUM_NEAR_DBM
-        int "Connection RSSI EMA that counts as near (dBm, held 800 ms)"
-        depends on BOWWOW_AQUARIUM
-        range -100 0
-        default -45
 
-    config BOWWOW_AQUARIUM_FAR_DBM
-        int "Connection RSSI EMA that counts as far (dBm, held 1500 ms)"
+
+    config BOWWOW_AQUARIUM_POUR
+        bool "Feed by pouring (hold upright, then tilt) instead of shaking"
         depends on BOWWOW_AQUARIUM
-        range -100 0
-        default -65
+        default n
+        help
+            Off: shake the StickS3 (two quick shakes) near the tank to feed.
+            On: hold it upright, then pour; the tilt and upright options
+            below and >aqua.cal apply only to this gesture.
 
     config BOWWOW_AQUARIUM_TILT_DEG
         int "Pour: tilt from upright (degrees)"
