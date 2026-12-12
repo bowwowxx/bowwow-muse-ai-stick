@@ -1,0 +1,47 @@
+# M5Stack StickS3 wearable AI assistant. Load last, after
+# sdkconfig.muse-m5stack-sticks3. Keeps the board's UI, Wi-Fi, pairing,
+# volume and sleep as they are.
+
+# My Muse avatar: synced from the paired account, selected by default.
+# Phone clips play when a pack is built in (MUSE_AVATAR_ANIMATIONS_PACK);
+# otherwise, or when a clip fails, the synced still is shown.
+CONFIG_MUSE_AVATAR_SYNC=y
+CONFIG_MUSE_AVATAR_SOURCE_DEFAULT_PERSONAL=y
+CONFIG_MUSE_AVATAR_ANIMATIONS=y
+
+# Hold the front button to talk, release to send; replies in Muse's own voice.
+CONFIG_MUSE_NATIVE_TTS=y
+CONFIG_MUSE_VOICE_NOTE_TOGGLE=n
+
+# No hands-free listening: no live calls, no wake word.
+CONFIG_MUSE_REALTIME_VOICE=n
+CONFIG_MUSE_WAKEWORD_ENABLE=n
+
+# Optional: send conversations to a side chat instead of the main chat.
+# Set CONFIG_MUSE_CHAT_SIDE_CHAT=y and CONFIG_MUSE_CHAT_SIDE_CHAT_ID to the
+# session_id of a chat in your own Muse account.
+# CONFIG_MUSE_CHAT_SIDE_CHAT is not set
+
+# Connected, the StickS3 settles near 33 KB of free internal RAM, under the
+# default 48 KB avatar sync waits for: let it sync and play clips at 18 KB
+# (the clip task's own 6 KB stack comes out of the ~26 KB DMA-capable RAM
+# first). Noise keeps its own DMA headroom checks.
+CONFIG_MUSE_AVATAR_MIN_INTERNAL_KB=18
+
+# Side button: tap for screen off, hold for the menu.
+CONFIG_MUSE_AUX_TAP_SLEEP=y
+CONFIG_MUSE_AUX_MENU_HOLD_MS=800
+
+# Idle label shows the Wi-Fi network in use instead of Ready.
+CONFIG_MUSE_HOME_WIFI_NAME=y
+
+# Date and time (MM/DD HH:MM) above the mic hint while idle; SNTP, UTC+8.
+CONFIG_MUSE_HOME_CLOCK=y
+CONFIG_MUSE_HOME_CLOCK_UTC_OFFSET_MIN=480
+
+
+# Chinese captions in Unifont, cut to Big5's frequently used hanzi (~230 KB):
+# the full 1.2 MB font, copied into PSRAM with the rest of rodata, leaves too
+# little PSRAM for the avatar clips to start.
+CONFIG_MUSE_CJK_FONT=y
+CONFIG_MUSE_CJK_FONT_TC_SUBSET=y
