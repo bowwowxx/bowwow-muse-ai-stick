@@ -631,6 +631,25 @@ static int find_saved_network(const wifi_known_list_t *list, const char *ssid) {
     return -1;
 }
 
+#if defined(CONFIG_MUSE_WIFI_PREFERRED)
+// True for CONFIG_MUSE_WIFI_PREFERRED's name.
+static bool is_preferred_network(const char *ssid) {
+    return CONFIG_MUSE_WIFI_PREFERRED[0] && strcmp(ssid, CONFIG_MUSE_WIFI_PREFERRED) == 0;
+}
+
+// CONFIG_MUSE_WIFI_PREFERRED is saved but another network was joined last:
+// the shortcuts to the last one are skipped, so the scan below can pick the
+// preferred one first. The saved order isn't rewritten (no NVS writes). Not
+// while a phone setup's network is on trial: that one stays first.
+static bool preferred_elsewhere(const wifi_known_list_t *list) {
+    char trial[WIFI_KNOWN_SSID_MAX + 1];
+    if (!CONFIG_MUSE_WIFI_PREFERRED[0] || wifi_known_trial_ssid(trial, sizeof(trial))) return false;
+    if (find_saved_network(list, CONFIG_MUSE_WIFI_PREFERRED) <= 0) return false;
+    ESP_LOGI(TAG, "preferred wifi network %s: looking for it first", CONFIG_MUSE_WIFI_PREFERRED);
+    return true;
+}
+#endif
+
 // Joins saved network k. The one joined goes first in the list, so it's tried
 // first next time and its channel is the one saved. hidden: whether the scan
 // showed it doesn't broadcast its name (-1: it couldn't tell).
@@ -681,6 +700,7 @@ static app_wifi_join_t join_saved_networks(int timeout_ms, join_mode_t mode,
     bool ok = false;
     bool cancelled = false;
     bool fresh_scan = true;   // the scan below ran now, not the boot scan's cache
+    bool skip_last = false;   // CONFIG_MUSE_WIFI_PREFERRED: no shortcut to the last one
     int n = -1;
     uint8_t channel = 0;
     joined[0] = '\0';
@@ -692,6 +712,9 @@ static app_wifi_join_t join_saved_networks(int timeout_ms, join_mode_t mode,
         tries = 1;   // nothing to join: a failure, not a network out of range
         goto done;
     }
+#if defined(CONFIG_MUSE_WIFI_PREFERRED)
+    if (mode != JOIN_FIRST) skip_last = preferred_elsewhere(list);
+#endif
     if (join_cancelled(&cancelled)) goto done;
     // Stops wifi_mgr's own reconnect attempts, which would take the radio
     // from the scans below and churn while no network is in range.
@@ -713,7 +736,7 @@ static app_wifi_join_t join_saved_networks(int timeout_ms, join_mode_t mode,
     // (wifi_mgr_connect), and the probe and the scan below follow. The cap
     // leaves time for a slow DHCP: a shorter one re-triggered the connect
     // while DHCP was still running.
-    if (mode == JOIN_ANY && saved_network_joinable(&list->nets[0])
+    if (mode == JOIN_ANY && !skip_last && saved_network_joinable(&list->nets[0])
         && wifi_mgr_has_cached_ap(list->nets[0].ssid, list->nets[0].auth, WIFI_QUICK_MIN_RSSI)) {
         if (join_cancelled(&cancelled)) goto done;
         restore_wifi_channel_hint(list->nets[0].ssid);
@@ -727,7 +750,7 @@ static app_wifi_join_t join_saved_networks(int timeout_ms, join_mode_t mode,
 
     if (join_cancelled(&cancelled)) goto done;
     channel = saved_wifi_channel(list->nets[0].ssid);
-    if (channel && mode == JOIN_ANY && saved_network_joinable(&list->nets[0])) {
+    if (channel && mode == JOIN_ANY && !skip_last && saved_network_joinable(&list->nets[0])) {
         // A probe on one channel takes a moment; a full scan takes seconds.
         n = join_scan(deadline, seen, channel, list->nets[0].ssid);
         scanned = n >= 0;
@@ -759,6 +782,16 @@ static app_wifi_join_t join_saved_networks(int timeout_ms, join_mode_t mode,
             left++;
             if (best < 0 || seen[i].rssi > seen[best].rssi) best = i;
         }
+#if defined(CONFIG_MUSE_WIFI_PREFERRED)
+        // The preferred network before stronger ones.
+        for (int i = 0; i < n; i++) {
+            int k = find_saved_network(list, seen[i].ssid);
+            if (k >= 0 && !tried[k] && is_preferred_network(seen[i].ssid)) {
+                best = i;
+                break;
+            }
+        }
+#endif
         int ms = join_ms_left(deadline);
         if (best < 0 || ms < 2000) break;
         if (left > WIFI_JOIN_TRIES - tries) left = WIFI_JOIN_TRIES - tries;

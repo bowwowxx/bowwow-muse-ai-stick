@@ -102,6 +102,9 @@ static const char *TAG = "link.muse";
 #define KEEP_RELOAD     BIT3    // Link may have changed the saved networks
 #define KEEP_PROXY      BIT5    // persist a per-network proxy on the keeper
 #define KEEP_FORGET     BIT4    // forget the networks marked in s_saved
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+#define KEEP_USE        BIT6    // join s_use_ssid with its saved password
+#endif
 
 #define CONNECT_TIMEOUT_MS 20000
 #define RETRY_MIN_US (5LL * 1000 * 1000)
@@ -380,6 +383,42 @@ static bool op_wifi_proxy_set(const char *ssid, const network_proxy_config_t *pr
     return queued;
 }
 
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+static char s_use_ssid[MUSE_SSID_MAX + 1];   // the menu's pick, for the keeper (s_lock)
+
+// The menu picked a saved network: the keeper reads its password from NVS
+// (internal-RAM stack) and joins it as if it were typed in (use_saved()).
+static void op_wifi_use(const char *ssid) {
+    portENTER_CRITICAL(&s_lock);
+    strlcpy(s_use_ssid, ssid, sizeof(s_use_ssid));
+    portEXIT_CRITICAL(&s_lock);
+    keeper_kick(KEEP_USE);
+}
+
+// On the keeper: s_use_ssid, if still saved, goes through op_wifi_set(), which
+// puts it first and rejoins (KEEP_SAVE, then "wifi network changed").
+static void use_saved(void) {
+    char ssid[MUSE_SSID_MAX + 1];
+    portENTER_CRITICAL(&s_lock);
+    strlcpy(ssid, s_use_ssid, sizeof(ssid));
+    s_use_ssid[0] = '\0';
+    portEXIT_CRITICAL(&s_lock);
+    if (!ssid[0]) return;
+    wifi_known_list_t *list = malloc(sizeof(*list));
+    if (!list) return;
+    int n = wifi_known_load(list);
+    for (int i = 0; i < n; i++) {
+        if (strcmp(list->nets[i].ssid, ssid) == 0) {
+            ESP_LOGI(TAG, "menu: switching to saved wifi network %s", ssid);
+            op_wifi_set(ssid, list->nets[i].password);
+            break;
+        }
+    }
+    wifi_known_wipe(list);
+    free(list);
+}
+#endif
+
 static void op_wifi_forget(const char *ssid) {
     if (!ssid || !ssid[0]) {
         op_wifi_set("", "");
@@ -567,6 +606,9 @@ static const muse_link_ops_t s_ops = {
     .ble_quiet = ble_server_set_quiet,
     .wifi_saved = op_wifi_saved,
     .wifi_forget = op_wifi_forget,
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    .wifi_use = op_wifi_use,
+#endif
     .wifi_proxy_get = op_wifi_proxy_get,
     .wifi_proxy_set = op_wifi_proxy_set,
 #if CONFIG_MUSE_SESSION_IMAGE
@@ -720,6 +762,9 @@ static void keeper_task(void *arg) {
     stack_monitor_t stack = STACK_MONITOR_INIT;
 
     for (;;) {
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+        if (pending & KEEP_USE) use_saved();   // kicks KEEP_SAVE for the next pass
+#endif
         if ((pending & (KEEP_SAVE | KEEP_FORGET)) && !save_saved(pending, &next_try)) {
             retry = pending & (KEEP_SAVE | KEEP_FORGET);
         } else if (pending & (KEEP_SAVE | KEEP_FORGET)) {
