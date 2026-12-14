@@ -11,6 +11,9 @@ CONFIG_MUSE_AVATAR_ANIMATIONS=y
 
 # Hold the front button to talk, release to send; replies in Muse's own voice.
 CONFIG_MUSE_NATIVE_TTS=y
+# Wait 10 s (not 3) after the last reply message before ending a turn, so a
+# "let me check" first message is followed by the answer on the speaker.
+CONFIG_MUSE_TURN_SETTLE_S=10
 CONFIG_MUSE_VOICE_NOTE_TOGGLE=n
 
 # No hands-free listening: no live calls, no wake word.
@@ -34,6 +37,11 @@ CONFIG_MUSE_AUX_MENU_HOLD_MS=800
 
 # Idle label shows the Wi-Fi network in use instead of Ready.
 CONFIG_MUSE_HOME_WIFI_NAME=y
+
+# Menu > Network: switch between saved Wi-Fi networks. A network to try first
+# (CONFIG_MUSE_WIFI_PREFERRED) is a personal name: set it in the build's
+# sdkconfig only, not here.
+CONFIG_MUSE_MENU_WIFI_NETWORK=y
 
 # Date and time (MM/DD HH:MM) above the mic hint while idle; SNTP, UTC+8.
 CONFIG_MUSE_HOME_CLOCK=y

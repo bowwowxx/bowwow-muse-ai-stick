@@ -865,6 +865,18 @@ menu "Muse"
             A second of a note takes about 31 KB, so the longest, 15
             seconds, takes 469 KB.
 
+    config MUSE_TURN_SETTLE_S
+        int "Quiet seconds that end a turn"
+        depends on MUSE_HATCH
+        range 3 60
+        default 3
+        help
+            Once every reply message is in, a turn ends after this many
+            seconds with nothing new from Muse. Longer catches a second
+            message that follows a short "let me check" first one, when
+            Muse doesn't say it's still working; each turn then ends that
+            much later.
+
     config MUSE_NATIVE_TTS
         bool "Speak voice-note replies with Muse's own voice"
         depends on MUSE_HATCH
@@ -885,6 +897,28 @@ menu "Muse"
             While idle and connected, the state label shows the Wi-Fi
             network the device is on instead of "Ready". Other states
             (connecting, thinking, Muse's own status) show as before.
+
+    config MUSE_WIFI_PREFERRED
+        string "Saved Wi-Fi network to try first"
+        depends on MUSE_ENABLED
+        default ""
+        help
+            The name of a saved network to try before the others whenever
+            the device looks for Wi-Fi (at boot, after a drop), instead of
+            the one joined last. Picked from a scan before stronger ones.
+            Not while a phone setup's new network is on trial. Empty: the
+            usual order (the one joined last, then the strongest).
+
+    config MUSE_MENU_WIFI_NETWORK
+        bool "Menu row to switch between saved Wi-Fi networks"
+        depends on MUSE_ENABLED
+        default n
+        help
+            A Network row under Wi-Fi in the button menu. Select shows the
+            next saved network; two seconds after the last press the
+            device joins it and puts it first. Not during a conversation
+            (listening, thinking or speaking). New networks are still
+            added over USB or the Muse app.
 
     config MUSE_HOME_CLOCK
         bool "Show the date and time above the talk hint while idle"

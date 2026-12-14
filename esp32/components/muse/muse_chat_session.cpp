@@ -155,7 +155,11 @@ static_assert(MP3_BUF > MP3_POLL_ROOM + MP3_HOLD, "reads would stall with the MP
 #define FINAL_TIMEOUT_US (15 * 1000000LL)  /* release -> final transcript */
 #define REPLY_TIMEOUT_US (60 * 1000000LL)  /* chat posted -> first assistant message */
 #define TURN_CAP_US (180 * 1000000LL)
+#if defined(CONFIG_MUSE_TURN_SETTLE_S)
+#define SETTLE_US (CONFIG_MUSE_TURN_SETTLE_S * 1000000LL)   /* quiet period that ends a turn */
+#else
 #define SETTLE_US (3 * 1000000LL)          /* quiet period that ends a turn */
+#endif
 #define BUSY_HOLD_US (20 * 1000000LL)      /* how long a busy agent keeps it open */
 #define TEXT_REPLY_TIMEOUT_US (5 * 60 * 1000000LL)   /* typed turns: agents can work a while */
 #define TEXT_TURN_CAP_US (15 * 60 * 1000000LL)

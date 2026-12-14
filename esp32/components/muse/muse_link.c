@@ -503,6 +503,15 @@ int muse_wifi_saved(muse_wifi_saved_t *out, int max)
     return s_ops && s_ops->wifi_saved ? s_ops->wifi_saved(out, max) : 0;
 }
 
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+void muse_wifi_use(const char *ssid)
+{
+    if (s_ops && s_ops->wifi_use && ssid && ssid[0]) {
+        s_ops->wifi_use(ssid);
+    }
+}
+
+#endif
 void muse_wifi_forget(const char *ssid)
 {
     if (s_ops && s_ops->wifi_forget) {

@@ -87,6 +87,9 @@ typedef enum {
 #endif
     ITEM_PHONE,
     ITEM_WIFI,
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    ITEM_NETWORK,
+#endif
 #if CONFIG_MUSE_VIDEO
     ITEM_CAMERA,
 #endif
@@ -120,6 +123,9 @@ static const char *const ITEM_NAMES[ITEM_COUNT] = {
 #endif
     [ITEM_PHONE] = "Phone setup",
     [ITEM_WIFI] = "Wi-Fi",
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    [ITEM_NETWORK] = "Network",
+#endif
 #if CONFIG_MUSE_VIDEO
     [ITEM_CAMERA] = "Phone camera",
 #endif
@@ -153,6 +159,9 @@ static const char *const ITEM_ACTIONS[ITEM_COUNT] = {
 #endif
     [ITEM_PHONE] = "Toggle",
     [ITEM_WIFI] = "Toggle",
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    [ITEM_NETWORK] = "Change",
+#endif
 #if CONFIG_MUSE_VIDEO
     [ITEM_CAMERA] = "Open",
 #endif
@@ -300,6 +309,85 @@ static const char *sleep_name(int secs)
     return "Custom";
 }
 
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+#define NETWORK_PICK_S 2.0f   /* after the last Select on Network, join the one shown */
+static char s_net_pick[MUSE_SSID_MAX + 1];   /* shown, not joined yet; empty: none */
+static float s_net_pick_at;
+static float s_net_busy_until;   /* "Busy" shown until then */
+static float s_menu_now;         /* muse_menu_tick's clock, for activate() */
+
+/* Listening, thinking or speaking: switching would cut the conversation off. */
+static bool network_busy(void)
+{
+    muse_mode_t m = muse_state_mode(NULL);
+    return m == MUSE_MODE_LISTENING || m == MUSE_MODE_THINKING || m == MUSE_MODE_SPEAKING;
+}
+
+/* The network on now, else the first saved one; empty if none is saved. */
+static void network_current(char *out, size_t n)
+{
+    muse_wifi_status_t w;
+    muse_wifi_status(&w);
+    if (w.state == MUSE_WIFI_CONNECTED && w.ssid[0]) {
+        strlcpy(out, w.ssid, n);
+        return;
+    }
+    muse_wifi_saved_t saved[MUSE_WIFI_SAVED_MAX];
+    int count = muse_wifi_saved(saved, MUSE_WIFI_SAVED_MAX);
+    strlcpy(out, count > 0 ? saved[0].ssid : "", n);
+}
+
+/* Select: show the next saved network after the one shown. */
+static void network_next(float now)
+{
+    if (network_busy()) {
+        s_net_pick[0] = '\0';
+        s_net_busy_until = now + NETWORK_PICK_S;
+        return;
+    }
+    muse_wifi_saved_t saved[MUSE_WIFI_SAVED_MAX];
+    int count = muse_wifi_saved(saved, MUSE_WIFI_SAVED_MAX);
+    if (count <= 0) {
+        return;
+    }
+    char shown[MUSE_SSID_MAX + 1];
+    if (s_net_pick[0]) {
+        strlcpy(shown, s_net_pick, sizeof(shown));
+    } else {
+        network_current(shown, sizeof(shown));
+    }
+    int at = -1;
+    for (int i = 0; i < count; i++) {
+        if (strcmp(saved[i].ssid, shown) == 0) {
+            at = i;
+            break;
+        }
+    }
+    strlcpy(s_net_pick, saved[(at + 1) % count].ssid, sizeof(s_net_pick));
+    s_net_pick_at = now;
+}
+
+/* From the tick: the pick stood a while, so join it (unless it's the one on). */
+static void network_apply(float now)
+{
+    if (!s_net_pick[0] || now - s_net_pick_at < NETWORK_PICK_S) {
+        return;
+    }
+    if (network_busy()) {
+        s_net_pick[0] = '\0';
+        s_net_busy_until = now + NETWORK_PICK_S;
+        return;
+    }
+    muse_wifi_status_t w;
+    muse_wifi_status(&w);
+    if (!(w.state == MUSE_WIFI_CONNECTED && strcmp(w.ssid, s_net_pick) == 0)) {
+        ESP_LOGI(TAG, "network: %s", s_net_pick);
+        muse_wifi_use(s_net_pick);
+    }
+    s_net_pick[0] = '\0';
+}
+#endif
+
 static void value_text(int item, char *buf, size_t n)
 {
     static const char *const WIFI_VALUES[] = { "Off", "Not set", "Joining", "On", "Failed", "Not found" };
@@ -339,6 +427,21 @@ static void value_text(int item, char *buf, size_t n)
         muse_wifi_status(&w);
         strlcpy(buf, WIFI_VALUES[w.state], n);
         break;
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    case ITEM_NETWORK:
+        if (s_menu_now < s_net_busy_until) {
+            strlcpy(buf, "Busy", n);
+        } else if (s_net_pick[0]) {
+            strlcpy(buf, s_net_pick, n);
+        } else {
+            network_current(buf, n);
+            if (!buf[0]) {
+                strlcpy(buf, "None", n);
+            }
+        }
+        muse_text_to_label(buf, n);
+        break;
+#endif
 #if CONFIG_MUSE_VIDEO
     case ITEM_CAMERA:
         strlcpy(buf, muse_video_has_client() ? "Ready" : "No phone", n);
@@ -595,6 +698,11 @@ static void activate(int item, int direction)
     case ITEM_WIFI:
         muse_settings_set_wifi_on(!muse_settings_wifi_on());
         break;
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    case ITEM_NETWORK:
+        network_next(s_menu_now);
+        break;
+#endif
 #if CONFIG_MUSE_VIDEO
     case ITEM_CAMERA:
         muse_menu_close();
@@ -848,6 +956,9 @@ bool muse_menu_tick(float now)
     if (!s_root) {
         return false;
     }
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    s_menu_now = now;
+#endif
     uint8_t k;
     while (xQueueReceive(s_keys, &k, 0) == pdTRUE) {
         s_last_key = now;
@@ -860,6 +971,9 @@ bool muse_menu_tick(float now)
         muse_menu_close();
         return false;
     }
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    network_apply(now);
+#endif
     if (now >= s_next_refresh) {
         s_next_refresh = now + REFRESH_S;
         refresh();
@@ -874,5 +988,8 @@ void muse_menu_close(void)
     }
     s_view = VIEW_CLOSED;
     s_open = false;
+#if CONFIG_MUSE_MENU_WIFI_NETWORK
+    s_net_pick[0] = '\0';   /* closed before it stood: not joined */
+#endif
     lv_obj_add_flag(s_root, LV_OBJ_FLAG_HIDDEN);
 }
